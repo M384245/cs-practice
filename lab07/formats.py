@@ -3,6 +3,7 @@ import csv
 import io
 import json
 
+
 def csv_to_records(text):
     if not text.strip():
         return []
@@ -21,69 +22,80 @@ def csv_to_records(text):
         records.append(record)
     return records
 
+
+def _parse_value(value):
+    value = value.strip()
+    low = value.lower()
+
+    if low in ("true", "yes"):
+        return True
+    if low in ("false", "no"):
+        return False
+
+    # целое число
+    try:
+        if value.lstrip("+-").isdigit():
+            return int(value)
+    except Exception:
+        pass
+
+    # дробное только с точкой (3,5 останется строкой)
+    if "." in value:
+        try:
+            return float(value)
+        except ValueError:
+            pass
+
+    return value
+
+
 def parse_settings(lines):
     result = {}
-    for line in lines:
-        line = line.split('#')[0].strip()
-        if not line or ':' not in line:
-            continue
-        key, val = line.split(':', 1)
-        key = key.strip()
-        val = val.strip()
+    current_list = None
 
-        if not val:
-            result[key] = None
+    for raw in lines:
+        line = raw.split("#", 1)[0].rstrip()
+        stripped = line.strip()
+
+        if not stripped:
             continue
 
-        if val.lower() == 'true':
-            result[key] = True
-        elif val.lower() == 'false':
-            result[key] = False
-        elif val.lower() == 'null':
-            result[key] = None
-        elif val.startswith('[') and val.endswith(']'):
-            try:
-                result[key] = json.loads(val)
-            except:
-                result[key] = [x.strip().strip('"\'') for x in val[1:-1].split(',') if x.strip()]
-        elif ',' in val:
-            try:
-                result[key] = float(val.replace(',', '.'))
-            except ValueError:
-                result[key] = [x.strip().strip('"\'') for x in val.split(',')]
+        # элемент списка "- значение"
+        if stripped.startswith("-"):
+            if current_list is not None:
+                item = stripped[1:].strip()
+                current_list.append(_parse_value(item))
+            continue
+
+        # строка "ключ: значение" или "ключ:"
+        if ":" in stripped:
+            key, value = stripped.split(":", 1)
+            key = key.strip()
+            value = value.strip()
+
+            if value == "":
+                current_list = []
+                result[key] = current_list
+            else:
+                current_list = None
+                result[key] = _parse_value(value)
+
+    return result
+
+
+def merge_by_key(rows, extra, key="id"):
+    result = []
+    for row in rows:
+        k = row.get(key)
+        if k in extra:
+            # поля самой записи важнее справочника
+            merged = dict(extra[k])
+            merged.update(row)
+            result.append(merged)
         else:
-            try:
-                result[key] = int(val)
-            except ValueError:
-                try:
-                    result[key] = float(val)
-                except ValueError:
-                    result[key] = val.strip('"\'')
+            result.append(dict(row))
     return result
 
-def merge_by_key(left, right, key="id"):
-    import copy
-    result = copy.deepcopy(left) # Глубокая копия для безопасности
-    
-    if isinstance(right, dict):
-        items = right.items()
-    elif isinstance(right, list):
-        items = [(r.get(key), r) for r in right if key in r]
-    else:
-        return result
-
-    for r_key, r_val in items:
-        found = False
-        for item in result:
-            if str(item.get(key)) == str(r_key):
-                item.update(r_val)
-                found = True
-                break
-        if not found:
-            new_item = {key: r_key}
-            new_item.update(r_val)
-            result.append(new_item)
-    return result
 
 def records_to_json(records):
-    return json.dumps(records, indent=2, ensure_ascii=False, sort_keys=True)
+    return json.dumps(records, ensure_ascii=False, indent=2, sort_keys=True)
